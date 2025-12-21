@@ -194,17 +194,32 @@ def format_events_table(events, limit: int = 25) -> str:
     return "\n".join(rows)
 
 def top_commands(events, limit: int = 5):
+    """
+    Return the most frequently executed commands from audit events.
+    Filters noisy tooling and summarizes by command basename.
+    """
+    NOISE = {"tr", "cut", "dash", "getopt"}
+
     c = Counter()
+
     for e in events:
+        # Prefer full executable path, fallback to comm
         cmd = e.get("exe") or e.get("comm")
         if not cmd:
             continue
 
-        if "codex" in str(cmd):
+        cmd = str(cmd)
+
+        # Ignore Codex + other noisy tooling
+        if "codex" in cmd:
             continue
 
-        name = os.path.basename(str(cmd))
+        name = os.path.basename(cmd)
+
+        # Ignore common shell helper noise
+        if name in NOISE:
+            continue
+
         c[name] += 1
 
     return c.most_common(limit)
-
