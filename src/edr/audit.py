@@ -5,82 +5,64 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
+from collections import Counter
+
 
 class AusearchError(RuntimeError):
     """Raised when ausearch is missing or fails."""
     pass
 
+
 @dataclass(frozen=True)
 class AuditEvent:
     time: dt.datetime
-    uid: Optional[int]
-    auid: Optional[int]
+    uid: Optional[str]
+    auid: Optional[str]
     comm: Optional[str]
     exe: Optional[str]
     proctitle: Optional[str]
 
 
 def _now_local() -> dt.datetime:
-    """Timezone-aware local now."""
     return dt.datetime.now().astimezone()
 
 
-def _parse_ausearch_time(line: str) -> Optional[dt.datetime]:
+# Example:
+# type=SYSCALL msg=audit(12/20/2025 19:36:33.662:719) : ... auid=adminn uid=root ... comm=sudo exe=/usr/bin/sudo ...
+_AUDIT_TS_RE = re.compile(r"msg=audit\((\d{2}/\d{2}/\d{4}) (\d{2}:\d{2}:\d{2})(?:\.\d+)?:\d+\)")
+_UID_RE = re.compile(r"\buid=([^\s]+)\b")
+_AUID_RE = re.compile(r"\bauid=([^\s]+)\b")
+_COMM_RE = re.compile(r"\bcomm=([^\s]+)\b")
+_EXE_RE = re.compile(r"\bexe=([^\s]+)\b")
+_PROCTITLE_RE = re.compile(r"\bproctitle=(.+)$")
+
+
+def _parse_audit_ts_from_line(line: str) -> Optional[dt.datetime]:
     """
-    Parse ausearch human time line:
-      time->Sat Dec 20 20:17:34 2025
+    Parse timestamp from msg=audit(12/20/2025 19:36:33.662:719)
+    Returns tz-aware local time.
     """
-    if not line.startswith("time->"):
+    m = _AUDIT_TS_RE.search(line)
+    if not m:
         return None
-    raw = line[len("time->") :].strip()
+    date_s, time_s = m.group(1), m.group(2)
     try:
-        t = dt.datetime.strptime(raw, "%a %b %d %H:%M:%S %Y")
-        # ausearch time is effectively local
+        t = dt.datetime.strptime(f"{date_s} {time_s}", "%m/%d/%Y %H:%M:%S")
         return t.replace(tzinfo=_now_local().tzinfo)
     except Exception:
         return None
 
 
-_UID_RE = re.compile(r"\buid=(\d+)\b")
-_AUID_RE = re.compile(r"\bauid=(\d+)\b")
-_COMM_RE = re.compile(r'comm="([^"]+)"')
-_EXE_RE = re.compile(r'exe="([^"]+)"')
-# With -i, proctitle may be decoded; without it, it's hex. We'll accept either.
-_PROCTITLE_RE = re.compile(r"\bproctitle=(.+)$")
-
-
-def _parse_int(regex: re.Pattern[str], s: str) -> Optional[int]:
-    m = regex.search(s)
-    if not m:
-        return None
-    try:
-        return int(m.group(1))
-    except Exception:
-        return None
-
-
-def _parse_str(regex: re.Pattern[str], s: str) -> Optional[str]:
-    m = regex.search(s)
-    if not m:
-        return None
-    val = m.group(1).strip()
-    return val if val else None
-
-
 def _run_ausearch_exec_monitor() -> str:
-    """
-    Run ausearch for exec_monitor key. Uses -i for interpreted output where possible.
-    Returns stdout text.
-    """
     if shutil.which("ausearch") is None:
         raise AusearchError("ausearch not found. Install auditd: sudo apt install auditd")
 
+    # -i gives the human-friendly output you pasted (with msg=audit(MM/DD/YYYY ...))
     cmd = ["ausearch", "-k", "exec_monitor", "-i"]
     proc = subprocess.run(cmd, capture_output=True, text=True)
 
-    # ausearch sometimes returns non-zero even with output, but usually 0 is success.
-    if proc.returncode != 0 and not proc.stdout:
+    if proc.returncode != 0 and not (proc.stdout or "").strip():
         err = (proc.stderr or "").strip()
         raise AusearchError(f"ausearch failed (code {proc.returncode}). {err}".strip())
 
@@ -89,18 +71,15 @@ def _run_ausearch_exec_monitor() -> str:
 
 def _parse_ausearch_output(text: str) -> List[AuditEvent]:
     """
-    Parse ausearch output into AuditEvent records.
-    Records are separated by lines containing "----".
-    Within each record we expect:
-      - a 'time->...' line
-      - a SYSCALL line containing comm/exe/uid/auid
-      - optionally a PROCTITLE line
+    Parse ausearch -i output.
+    Records are separated by '----' lines.
+    We pull time from msg=audit(...), and comm/exe/uid/auid from the SYSCALL line.
     """
     events: List[AuditEvent] = []
     if not text.strip():
         return events
 
-    # Split records on lines that are exactly "----" (possibly with whitespace)
+    # Records start with "----"
     records = re.split(r"^\s*----\s*$", text, flags=re.MULTILINE)
 
     for rec in records:
@@ -111,44 +90,48 @@ def _parse_ausearch_output(text: str) -> List[AuditEvent]:
         lines = rec.splitlines()
 
         event_time: Optional[dt.datetime] = None
-        uid: Optional[int] = None
-        auid: Optional[int] = None
+        uid: Optional[str] = None
+        auid: Optional[str] = None
         comm: Optional[str] = None
         exe: Optional[str] = None
         proctitle: Optional[str] = None
 
-        # 1) time-> line
+        # 1) Find a timestamp from any line that contains msg=audit(...)
         for line in lines:
-            t = _parse_ausearch_time(line.strip())
+            t = _parse_audit_ts_from_line(line)
             if t:
                 event_time = t
                 break
 
-        # 2) SYSCALL line (contains the useful fields)
+        # 2) Find SYSCALL line (best source for comm/exe/uid/auid)
         for line in lines:
             if "type=SYSCALL" not in line:
                 continue
-            # Extract fields
-            uid = _parse_int(_UID_RE, line)
-            auid = _parse_int(_AUID_RE, line)
-            comm = _parse_str(_COMM_RE, line)
-            exe = _parse_str(_EXE_RE, line)
+
+            m_uid = _UID_RE.search(line)
+            m_auid = _AUID_RE.search(line)
+            m_comm = _COMM_RE.search(line)
+            m_exe = _EXE_RE.search(line)
+
+            uid = m_uid.group(1) if m_uid else None
+            auid = m_auid.group(1) if m_auid else None
+            comm = m_comm.group(1) if m_comm else None
+            exe = m_exe.group(1) if m_exe else None
             break
 
-        # 3) PROCTITLE line (optional)
+        # 3) PROCTITLE (optional)
         for line in lines:
             if "type=PROCTITLE" not in line:
                 continue
-            # Prefer interpreted proctitle if present, otherwise whatever follows proctitle=
             m = _PROCTITLE_RE.search(line)
             if m:
                 proctitle = m.group(1).strip()
             break
 
-        # If no time or no syscall, skip (can't use)
+        # Skip unusable records
         if event_time is None:
             continue
-        if comm is None and exe is None and uid is None and auid is None:
+        if comm is None and exe is None:
             continue
 
         events.append(
@@ -162,73 +145,58 @@ def _parse_ausearch_output(text: str) -> List[AuditEvent]:
             )
         )
 
-    # Sort newest first
+    # newest first
     events.sort(key=lambda e: e.time, reverse=True)
     return events
 
 
-def get_recent_events(minutes: int) -> List[AuditEvent]:
-    """Return exec_monitor audit events within last `minutes` minutes."""
+def all_events() -> List[AuditEvent]:
+    return _parse_ausearch_output(_run_ausearch_exec_monitor())
+
+
+def recent_events(minutes: int):
     cutoff = _now_local() - dt.timedelta(minutes=minutes)
-    text = _run_ausearch_exec_monitor()
-    events = _parse_ausearch_output(text)
-    return [e for e in events if e.time >= cutoff]
+    events = [e for e in all_events() if e.time >= cutoff]
 
-
-def print_recent(minutes: int, limit: int = 25) -> None:
-    """Print a table of recent exec_monitor audit events."""
-    events = get_recent_events(minutes)[:limit]
-
-    # Header
-    print("Time                   UID   AUID  Comm              Exe                             Proctitle")
-    print("-" * 94)
-
+    # Convert to dicts for main.py compatibility
+    out = []
     for e in events:
-        t = e.time.strftime("%Y-%m-%d %H:%M:%S")
-        uid = "" if e.uid is None else str(e.uid)
-        auid = "" if e.auid is None else str(e.auid)
-        comm = (e.comm or "")[:16].ljust(16)
-        exe = (e.exe or "")[:31].ljust(31)
-        proctitle = (e.proctitle or "")[:40]
-        print(f"{t:<20} {uid:>4}  {auid:>4}  {comm}  {exe}  {proctitle}")
+        out.append(
+            {
+                "time": e.time.strftime("%Y-%m-%d %H:%M:%S"),
+                "uid": e.uid or "",
+                "auid": e.auid or "",
+                "comm": e.comm or "",
+                "exe": e.exe or "",
+                "proctitle": e.proctitle or "",
+            }
+        )
+    return out
+
 
 def format_events_table(events, limit: int = 25) -> str:
-    """
-    Return a formatted table string for a list of AuditEvent-like objects.
-    Expected attributes: time, uid, auid, comm, exe, proctitle
-    """
-    rows = []
-    header = "Time                   UID   AUID  Comm              Exe                             Proctitle"
-    sep = "-" * 94
-    rows.append(header)
-    rows.append(sep)
+    rows: List[str] = []
+    rows.append("Time                   UID   AUID  Comm              Exe                             Proctitle")
+    rows.append("-" * 94)
 
     for e in list(events)[:limit]:
-        # time may be datetime; fall back to string
-        if hasattr(e, "time") and isinstance(e.time, dt.datetime):
-            t = e.time.strftime("%Y-%m-%d %H:%M:%S")
-        else:
-            t = str(getattr(e, "time", ""))
+        t = str(e.get("time", ""))[:19]
+        uid = str(e.get("uid", ""))
+        auid = str(e.get("auid", ""))
 
-        uid = "" if getattr(e, "uid", None) is None else str(e.uid)
-        auid = "" if getattr(e, "auid", None) is None else str(e.auid)
-
-        comm = (getattr(e, "comm", "") or "")
-        exe = (getattr(e, "exe", "") or "")
-        proctitle = (getattr(e, "proctitle", "") or "")
-
-        comm = comm[:16].ljust(16)
-        exe = exe[:31].ljust(31)
-        proctitle = proctitle[:40]
+        comm = str(e.get("comm", ""))[:16].ljust(16)
+        exe = str(e.get("exe", ""))[:31].ljust(31)
+        proctitle = str(e.get("proctitle", ""))[:40]
 
         rows.append(f"{t:<20} {uid:>4}  {auid:>4}  {comm}  {exe}  {proctitle}")
 
     return "\n".join(rows)
 
+def top_commands(events, limit: int = 5):
+    c = Counter()
+    for e in events:
+        cmd = e.get("exe") or e.get("comm")
+        if cmd:
+            c[str(cmd)] += 1
+    return c.most_common(limit)
 
-# Backwards-compatible alias (in case main.py calls a different name)
-audit_recent = print_recent
-
-# Compatibility with main.py expectations
-def recent_events(minutes: int):
-    return get_recent_events(minutes)
