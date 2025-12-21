@@ -19,24 +19,28 @@ python3 -m edr detect --window-minutes 60 --sudo-fail-threshold 3 --ssh-fail-thr
 ```
 ## Project Demonstration
 
-### Screenshot 1 – Authentication Log Analysis
-This screenshot shows the `auth-scan` module parsing `/var/log/auth.log` to detect failed authentication attempts.  
-The tool correctly identifies failed sudo attempts and attributes them to the appropriate user, demonstrating real-time credential abuse detection.
+### 1. Authentication Failure Detection
+![Auth Scan](docs/screenshots/01-auth-scan.png)
 
-![Auth Scan](screenshots/screenshot-auth-scan.png)
-
----
-
-### Screenshot 2 – Detection Engine Output
-This screenshot shows the detection engine running with defined thresholds.  
-The system analyzes recent authentication activity and reports whether alert thresholds are exceeded, simulating a real EDR detection rule.
-
-![Detection Engine](screenshots/screenshot-detect.png)
+This screenshot shows the EDR scanning Linux authentication logs (`/var/log/auth.log`)
+to detect failed privilege escalation attempts. The tool identifies repeated `sudo`
+authentication failures and highlights the user responsible.
 
 ---
 
-### Screenshot 3 – Auditd Process Monitoring
-This screenshot demonstrates integration with Linux `auditd`.  
-Executed commands are captured using `execve` audit rules and displayed in a structured table, including UID, AUID, executable path, and command line.
+### 2. Detection Engine Alert
+![Detection Alert](docs/screenshots/02-detect-alert.png)
 
-![Audit Events](screenshots/screenshot-audit-recent.png)
+This screenshot demonstrates the core detection engine. The EDR correlates authentication
+failures within a time window and triggers an alert when a configurable threshold is exceeded.
+It also summarizes the most frequently executed commands during the same period.
+
+---
+
+### 3. Process Execution Timeline
+![Audit Timeline](docs/screenshots/03-audit-recent.png)
+
+This screenshot shows process execution telemetry collected via `auditd`. The EDR displays
+a timeline of executed commands, including user context and executable paths, providing
+visibility similar to commercial EDR platforms.
+
