@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -199,11 +200,11 @@ def top_commands(events, limit: int = 5):
         if not cmd:
             continue
 
-        # 🔇 ignore noisy tooling (Codex, shells spawned by it, etc.)
         if "codex" in str(cmd):
             continue
 
-        c[str(cmd)] += 1
+        name = os.path.basename(str(cmd))
+        c[name] += 1
 
     return c.most_common(limit)
 
