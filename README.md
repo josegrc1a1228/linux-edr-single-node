@@ -1,7 +1,5 @@
 # Linux EDR (Single Node)
 
-# Linux EDR (Single Node)
-
 A single-node endpoint detection and response (EDR) style monitoring project for Ubuntu Linux.  
 This project demonstrates how authentication events and process execution telemetry can be
 correlated to detect suspicious activity on a Linux system.
