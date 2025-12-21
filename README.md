@@ -52,22 +52,26 @@ Authentication Log Scan
 
 Scan recent authentication events for failed sudo or SSH attempts:
 
+```bash
 python3 -m edr auth-scan --lines 500
+```
 
 Process Execution Timeline
 
 View recently executed commands collected via auditd:
 
+```bash
 sudo .venv/bin/python -m edr audit-recent --minutes 60
-
+```
 Detection Engine
 
 Run the full detection logic to correlate authentication failures and execution activity:
-
+```bash
 sudo .venv/bin/python -m edr detect \
   --window-minutes 60 \
   --sudo-fail-threshold 3 \
   --ssh-fail-threshold 5
+```
 
 ## Project Demonstration
 
