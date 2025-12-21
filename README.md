@@ -1,12 +1,44 @@
 # Linux EDR (Single Node)
 
-Single-node endpoint monitoring project for Ubuntu:
-- Auth log monitoring (/var/log/auth.log)
-- auditd-based process execution telemetry
-- Simple detections + investigation workflow
+# Linux EDR (Single Node)
+
+A single-node endpoint detection and response (EDR) style monitoring project for Ubuntu Linux.  
+This project demonstrates how authentication events and process execution telemetry can be
+correlated to detect suspicious activity on a Linux system.
+
+### Key Features
+- Authentication log monitoring (`/var/log/auth.log`)
+- `auditd`-based process execution telemetry
+- Time-windowed detections with configurable thresholds
+- Investigation-style command-line output similar to commercial EDR tools
+
+---
 
 ## Run
-(coming soon)
+
+### Requirements
+- Ubuntu Linux
+- Python 3.10+
+- `auditd` and `audispd-plugins`
+- sudo privileges
+
+---
+
+### Setup
+
+Clone the repository and install dependencies:
+
+```bash
+git clone git@github.com:josegrc1a1228/linux-edr-single-node.git
+cd linux-edr-single-node
+
+sudo apt update
+sudo apt install -y auditd audispd-plugins
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+```
 
 ## Usage
 Run from the repo root:
@@ -17,6 +49,28 @@ python3 -m edr auth-scan --lines 500
 python3 -m edr audit-recent --minutes 60
 python3 -m edr detect --window-minutes 60 --sudo-fail-threshold 3 --ssh-fail-threshold 5
 ```
+
+Authentication Log Scan
+
+Scan recent authentication events for failed sudo or SSH attempts:
+
+python3 -m edr auth-scan --lines 500
+
+Process Execution Timeline
+
+View recently executed commands collected via auditd:
+
+sudo .venv/bin/python -m edr audit-recent --minutes 60
+
+Detection Engine
+
+Run the full detection logic to correlate authentication failures and execution activity:
+
+sudo .venv/bin/python -m edr detect \
+  --window-minutes 60 \
+  --sudo-fail-threshold 3 \
+  --ssh-fail-threshold 5
+
 ## Project Demonstration
 
 ### 1. Authentication Failure Detection
