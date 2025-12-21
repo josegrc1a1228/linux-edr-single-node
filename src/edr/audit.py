@@ -196,7 +196,14 @@ def top_commands(events, limit: int = 5):
     c = Counter()
     for e in events:
         cmd = e.get("exe") or e.get("comm")
-        if cmd:
-            c[str(cmd)] += 1
+        if not cmd:
+            continue
+
+        # 🔇 ignore noisy tooling (Codex, shells spawned by it, etc.)
+        if "codex" in str(cmd):
+            continue
+
+        c[str(cmd)] += 1
+
     return c.most_common(limit)
 
