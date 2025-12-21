@@ -192,6 +192,39 @@ def print_recent(minutes: int, limit: int = 25) -> None:
         proctitle = (e.proctitle or "")[:40]
         print(f"{t:<20} {uid:>4}  {auid:>4}  {comm}  {exe}  {proctitle}")
 
+def format_events_table(events, limit: int = 25) -> str:
+    """
+    Return a formatted table string for a list of AuditEvent-like objects.
+    Expected attributes: time, uid, auid, comm, exe, proctitle
+    """
+    rows = []
+    header = "Time                   UID   AUID  Comm              Exe                             Proctitle"
+    sep = "-" * 94
+    rows.append(header)
+    rows.append(sep)
+
+    for e in list(events)[:limit]:
+        # time may be datetime; fall back to string
+        if hasattr(e, "time") and isinstance(e.time, dt.datetime):
+            t = e.time.strftime("%Y-%m-%d %H:%M:%S")
+        else:
+            t = str(getattr(e, "time", ""))
+
+        uid = "" if getattr(e, "uid", None) is None else str(e.uid)
+        auid = "" if getattr(e, "auid", None) is None else str(e.auid)
+
+        comm = (getattr(e, "comm", "") or "")
+        exe = (getattr(e, "exe", "") or "")
+        proctitle = (getattr(e, "proctitle", "") or "")
+
+        comm = comm[:16].ljust(16)
+        exe = exe[:31].ljust(31)
+        proctitle = proctitle[:40]
+
+        rows.append(f"{t:<20} {uid:>4}  {auid:>4}  {comm}  {exe}  {proctitle}")
+
+    return "\n".join(rows)
+
 
 # Backwards-compatible alias (in case main.py calls a different name)
 audit_recent = print_recent
