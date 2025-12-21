@@ -171,3 +171,25 @@ def scan_auth(max_lines: int) -> Tuple[int, int, int, Counter[str]]:
     return failed_sudo, failed_ssh, success_ssh, user_counter
 
 
+def parse_auth_timestamp(line: str) -> dt.datetime | None:
+    """
+    Parse Ubuntu auth.log timestamps.
+
+    Supports:
+    - ISO 8601 (Ubuntu default):
+      2025-12-20T19:57:30.836549-05:00
+    """
+    if not line:
+        return None
+
+    # Timestamp is the first token
+    first = line.split(" ", 1)[0]
+
+    try:
+        ts = dt.datetime.fromisoformat(first)
+        # Ensure timezone-aware
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=dt.timezone.utc)
+        return ts
+    except Exception:
+        return None
